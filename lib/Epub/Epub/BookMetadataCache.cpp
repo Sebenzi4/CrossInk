@@ -1,3 +1,4 @@
+#include <Fb2.h>
 #include "BookMetadataCache.h"
 
 #include <BufferedFile.h>
@@ -421,9 +422,10 @@ bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMeta
     return false;
   }
 
+  const bool fb2 = epubPath.size() >= 13 && epubPath.compare(epubPath.size()-13,13,"/package.epub")==0 && Storage.exists((epubPath.substr(0,epubPath.size()-13)+Fb2::SOURCE_MARKER_FILE).c_str());
   ZipFile zip(epubPath);
   // Pre-open zip file to speed up size calculations
-  if (!zip.open()) {
+  if (!fb2 && !zip.open()) {
     LOG_ERR("BMC", "Could not open EPUB zip for size calculations");
     // Explicit close() required: member variables persist beyond function scope
     closeBuildFiles();
@@ -440,7 +442,7 @@ bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMeta
   ArenaVector<uint32_t> spineSizes(metadataArena);
   bool useBatchSizes = false;
 
-  if (spineCount >= LARGE_SPINE_THRESHOLD) {
+  if (!fb2 && spineCount >= LARGE_SPINE_THRESHOLD) {
     ArenaVector<ZipFile::SizeTarget> targets(metadataArena);
     const size_t batchCapacity = std::min<size_t>(spineCount, MAX_SIZE_LOOKUP_TARGETS);
     if (!targets.resize(batchCapacity) || !spineSizes.resize(spineCount)) {
@@ -487,7 +489,7 @@ bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMeta
     useBatchSizes = true;
   }
 
-  if (tryExactSizeBatch) {
+  if (!fb2 && tryExactSizeBatch) {
     constexpr size_t reserveBytes = 16 * 1024;
     constexpr size_t reserveContiguousBytes = 4 * 1024;
     const auto heap = byteHeapSnapshot(MemoryPool::Internal);
@@ -594,7 +596,9 @@ bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMeta
     lastSpineTocIndex = spineEntry.tocIndex;
 
     size_t itemSize = 0;
-    if (useBatchSizes) {
+    if (fb2) {
+      itemSize = Fb2::getApproxChapterSize(epubPath.substr(0,epubPath.size()-13), i);
+    } else if (useBatchSizes) {
       itemSize = spineSizes[i];
       if (itemSize == 0) {
         const std::string path = FsHelpers::normalisePath(spineEntry.href);

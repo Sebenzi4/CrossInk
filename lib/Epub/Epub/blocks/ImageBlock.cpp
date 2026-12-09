@@ -523,7 +523,12 @@ bool ImageBlock::render(GfxRenderer& renderer, const int x, const int y, const b
   }
 
   // Inverted pages have no grayscale overlay; use the monochrome cache.
+  #if defined(FREEINK_DEVICE_X4PRO) && FREEINK_DEVICE_X4PRO
+  // EXP01: reuse light-mode four-level cache; writer dithers it in dark mode.
+  const bool grayscale = imageGrayscale;
+#else
   const bool grayscale = imageGrayscale && !renderer.isDisplayInverted();
+#endif
   std::string cachePath = getCachePath(imagePath, grayscale);
   if (renderFromCache(renderer, cachePath, x, y, width, height, grayscale)) {
     renderer.preserveImagePolarity(x, y, width, height);

@@ -1,3 +1,4 @@
+#include <Fb2.h>
 #include "ReaderActivity.h"
 
 #include <FsHelpers.h>
@@ -43,7 +44,15 @@ ReaderActivity::EpubOpenResult ReaderActivity::loadEpub(const std::string& path)
     return result;
   }
 
-  auto epub = makeUniqueNoThrow<Epub>(path, "/.crosspoint");
+  std::string openPath = path;
+  if (FsHelpers::hasFb2Extension(path)) {
+    openingFeedback.showIndexing(renderer);
+    GfxRenderer::FrameBufferLoan fbLoan(renderer);
+    Fb2 book(path, "/.crosspoint");
+    if (!book.load()) return result;
+    openPath = book.getPackagePath();
+  }
+  auto epub = makeUniqueNoThrow<Epub>(openPath, "/.crosspoint");
   if (!epub) {
     LOG_ERR("READER", "Failed to allocate EPUB object");
     result.failure = Epub::OpenFailure::OutOfMemory;

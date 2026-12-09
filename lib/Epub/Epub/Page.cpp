@@ -743,7 +743,12 @@ void Page::renderImagesWithPlaceholders(GfxRenderer& renderer, const int fontId,
       continue;
     }
     auto& pageImage = static_cast<PageImage&>(*element);
-    if (!renderCachedImages || pageImage.getImageBlock().needsDecode(imageGrayscale && !renderer.isDisplayInverted())) {
+#if defined(FREEINK_DEVICE_X4PRO) && FREEINK_DEVICE_X4PRO
+    const bool cacheGrayscale = imageGrayscale;
+#else
+    const bool cacheGrayscale = imageGrayscale && !renderer.isDisplayInverted();
+#endif
+    if (!renderCachedImages || pageImage.getImageBlock().needsDecode(cacheGrayscale)) {
       pageImage.renderPlaceholder(renderer, xOffset, yOffset, foregroundBlack);
     } else {
       pageImage.render(renderer, fontId, xOffset, yOffset, foregroundBlack, imageGrayscale);

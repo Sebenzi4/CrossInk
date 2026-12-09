@@ -1,3 +1,4 @@
+#include <Fb2.h>
 #include "Epub.h"
 
 #include <ArduinoJson.h>
@@ -437,6 +438,7 @@ Epub::Epub(std::string filepath, const std::string& cacheDir) : filepath(std::mo
 uint64_t Epub::legacyCachePathHash(const std::string& filepath) { return std::hash<std::string>{}(filepath); }
 
 std::string Epub::cachePathForFilePath(const std::string& filepath, const std::string& cacheDir) {
+  if (filepath.size() >= 13 && filepath.compare(filepath.size()-13, 13, "/package.epub") == 0) return filepath.substr(0, filepath.size()-13);
   // Keep on-disk EPUB cache keys stable across standard library/toolchain changes.
   return cacheDir + "/epub_" + std::to_string(ZipFile::fnvHash64(filepath.c_str(), filepath.size()));
 }
@@ -661,6 +663,7 @@ bool Epub::parseTocNavFile() const {
 }
 
 void Epub::discoverCssFilesFromZip() {
+  if (Storage.exists((cachePath + Fb2::SOURCE_MARKER_FILE).c_str())) return;
   const std::string& opfDir = contentBasePath;
   ZipFile zf(filepath, &zipDirectoryCache);
 
@@ -893,6 +896,7 @@ Epub::CssParseStatus Epub::parseCssFiles(const bool forceRebuild) const {
 }
 
 bool Epub::openProtection() const {
+  if (Storage.exists((cachePath + Fb2::SOURCE_MARKER_FILE).c_str())) return true;
   decryptor = freeink::content::openProtectedBook(filepath, protectionError);
   if (!protectionError.empty()) LOG_ERR("EBP", "Protected book: %s", protectionError.c_str());
   return protectionError.empty();
@@ -1690,6 +1694,20 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
   }
 
   const std::string path = FsHelpers::normalisePath(itemHref);
+  if (Storage.exists((cachePath + Fb2::SOURCE_MARKER_FILE).c_str())) {
+    const auto chapter = path.rfind("chapter_");
+    if (chapter != std::string::npos && path.find(".xhtml", chapter) != std::string::npos)
+      return Fb2::renderChapterOnDemand(cachePath, atoi(path.c_str()+chapter+8), out);
+    const auto full = filepath + "/" + path;
+    if (!Storage.exists(full.c_str())) Fb2::decodeImageOnDemand(full);
+    HalFile in;
+    if (!Storage.openFileForRead("FB2", full, in)) return false;
+    uint8_t buffer[1024]; int n;
+    while ((n=in.read(buffer,sizeof(buffer)))>0) {
+      if (out.write(buffer,n)!=static_cast<size_t>(n)) { in.close(); return allowEarlyStop; }
+    }
+    in.close(); return n==0;
+  }
   if (decryptor && decryptor->isEncrypted(path)) {
     struct Sink {
       Print& out;
@@ -1775,6 +1793,14 @@ HeapByteBuffer Epub::readItemToPsram(const std::string& itemHref, size_t& size) 
 
 bool Epub::getItemSize(const std::string& itemHref, size_t* size) const {
   const std::string path = FsHelpers::normalisePath(itemHref);
+  if (Storage.exists((cachePath + Fb2::SOURCE_MARKER_FILE).c_str())) {
+    const auto full = filepath + "/" + path;
+    if (!Storage.exists(full.c_str())) Fb2::decodeImageOnDemand(full);
+    HalFile in;
+    if (!Storage.openFileForRead("FB2", full, in)) return false;
+    if (size) *size = in.size();
+    in.close(); return true;
+  }
   if (decryptor && decryptor->isEncrypted(path)) {
     // ADEPT may omit OriginalLength. Ciphertext size is not an exact size
     // (publisher-font loading, for example, compares it with extracted bytes).
@@ -1918,6 +1944,7 @@ bool Epub::seedOptimizerImageCache(const std::string& itemHref, const int expect
 }
 
 bool Epub::ensureOptimizerImageIndex() {
+  if (Storage.exists((cachePath + Fb2::SOURCE_MARKER_FILE).c_str())) return false;
   if (decryptor) return false;
   if (optimizerIndexReady) return true;
   if (optimizerManifestAbsent) return false;

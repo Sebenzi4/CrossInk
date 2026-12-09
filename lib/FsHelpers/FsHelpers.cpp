@@ -234,6 +234,7 @@ bool hasBmpExtension(std::string_view fileName) { return checkFileExtension(file
 
 bool hasGifExtension(std::string_view fileName) { return checkFileExtension(fileName, ".gif"); }
 
+bool hasFb2Extension(std::string_view fileName) { return checkFileExtension(fileName, ".fb2") || checkFileExtension(fileName, ".fb2.zip"); }
 bool hasEpubExtension(std::string_view fileName) { return checkFileExtension(fileName, ".epub"); }
 
 bool hasXtcExtension(std::string_view fileName) {

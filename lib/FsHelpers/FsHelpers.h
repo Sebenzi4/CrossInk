@@ -69,6 +69,7 @@ inline bool hasGifExtension(const String& fileName) {
 }
 
 // Check for .epub extension (case-insensitive)
+bool hasFb2Extension(std::string_view fileName);
 bool hasEpubExtension(std::string_view fileName);
 inline bool hasEpubExtension(const String& fileName) {
   return hasEpubExtension(std::string_view{fileName.c_str(), fileName.length()});

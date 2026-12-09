@@ -8016,12 +8016,33 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
 #endif
 
   const bool pageHasImages = page->hasImages();
+  // EXP02: use normal display polarity for grayscale image pages only.
+#if defined(FREEINK_DEVICE_X4PRO) && FREEINK_DEVICE_X4PRO
+  const bool softwareDark = updatePanel && pageHasImages && SETTINGS.imageGrayscale && renderer.isDisplayInverted();
+#else
+  const bool softwareDark = false;
+#endif
+  struct SoftwareDarkScope {
+    GfxRenderer& renderer;
+    bool active;
+    bool physicalBuffer = false;
+    SoftwareDarkScope(GfxRenderer& r, bool enabled) : renderer(r), active(enabled) {
+      if (active) renderer.setDisplayInvertedForExperiment(false);
+    }
+    ~SoftwareDarkScope() {
+      if (active) {
+        if (physicalBuffer) renderer.invertScreen();
+        renderer.setDisplayInvertedForExperiment(true);
+      }
+    }
+  } softwareDarkScope(renderer, softwareDark);
+
   const auto refreshContent = pageHasImages ? GfxRenderer::RefreshContent::Image
                                             : ReaderUtils::ReaderRefreshScope::text(SETTINGS.twoToneTextAA);
   const ReaderUtils::ReaderRefreshScope readerRefresh(renderer, refreshContent, updatePanel);
   const bool foregroundBlack = ReaderUtils::readerForegroundBlack();
   bool needsImageGrayscale = !renderer.isDisplayInverted() && SETTINGS.imageGrayscale && pageHasImages;
-  bool needsTextGrayscale = renderer.supportsTextGrayscale() && SETTINGS.textAntiAliasing && foregroundBlack &&
+  bool needsTextGrayscale = !softwareDark && renderer.supportsTextGrayscale() && SETTINGS.textAntiAliasing && foregroundBlack &&
                             page->hasText() &&
                             !sdFontSystem.fontUsesMonochromeRaster(renderer, fontId, SETTINGS.sdFontFamilyName);
   const int contentBottom = renderer.getScreenHeight() - orientedMarginBottom;
@@ -8047,8 +8068,13 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
   if (deferImageLoading) {
     needsImageGrayscale = false;
   }
+#if defined(FREEINK_DEVICE_X4PRO) && FREEINK_DEVICE_X4PRO
+  const bool cacheImageGrayscale = SETTINGS.imageGrayscale && pageHasImages && !deferImageLoading;
+#else
+  const bool cacheImageGrayscale = needsImageGrayscale;
+#endif
   const bool pageHasImagesNeedingDecode =
-      !deferImageLoading && pageHasImages && page->hasImagesNeedingDecode(needsImageGrayscale);
+      !deferImageLoading && pageHasImages && page->hasImagesNeedingDecode(cacheImageGrayscale);
 
   if (updatePanel) {
     // First-page glyph and image checks can be slower than opening the book.
@@ -8104,9 +8130,9 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
     if (needsImageGrayscale) {
       imageReplayOk = page->renderImages(renderer, fontId, orientedMarginLeft, orientedMarginTop) && imageReplayOk;
     }
-    finalizeBufferComposition();
+    if (!softwareDark) finalizeBufferComposition();
   };
-  if (updatePanel && pageHasImagesNeedingDecode) {
+  if (updatePanel && pageHasImagesNeedingDecode && !softwareDark) {
     drawTextAndRules();
     page->renderImagesWithPlaceholders(renderer, fontId, orientedMarginLeft, orientedMarginTop, foregroundBlack,
                                        /*renderCachedImages=*/true, SETTINGS.imageGrayscale);
@@ -8120,7 +8146,7 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
     // materialization. The loan can overwrite the framebuffer, so rebuild
     // the complete page after returning it; the panel keeps the preview.
     GfxRenderer::FrameBufferLoan loan(renderer);
-    page->prepareImageCaches(needsImageGrayscale);
+    page->prepareImageCaches(cacheImageGrayscale);
     loan.end();
     renderer.clearScreen(ReaderUtils::readerBackgroundColor());
   }
@@ -8181,6 +8207,18 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
     }
   };
   drawPageFeedback(false);
+  const auto applySoftwareDark = [&](bool gray) {
+    if (!softwareDark) return;
+    renderer.invertScreen();
+    softwareDarkScope.physicalBuffer = true;
+    if (deferImageLoading) {
+      page->renderImagesWithPlaceholders(renderer, fontId, orientedMarginLeft, orientedMarginTop, false,
+                                         false, gray);
+    } else {
+      page->renderImages(renderer, fontId, orientedMarginLeft, orientedMarginTop, false, gray);
+    }
+  };
+  applySoftwareDark(SETTINGS.imageGrayscale);
   if (!updatePanel) {
     return true;
   }
@@ -8198,6 +8236,7 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
     finalizeBufferComposition();
     renderStatusBar();
     drawPageFeedback(false);
+    applySoftwareDark(false);
     renderer.cleanupGrayscaleWithFrameBuffer();
     renderer.displayBuffer(HalDisplay::HALF_REFRESH);
     pagesUntilFullRefresh = 1;
@@ -8214,13 +8253,14 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
     const auto baseMode = pagesUntilFullRefresh < 0 ? manualScreenRefreshMode()
                           : cleanImageBasePending   ? HalDisplay::HALF_REFRESH
                                                     : HalDisplay::FAST_REFRESH;
-    if (pendingFontDamagedToast) drawRenderModeToastBuffer(tr(STR_FONT_DAMAGED));
+    if (pendingFontDamagedToast && !softwareDark) drawRenderModeToastBuffer(tr(STR_FONT_DAMAGED));
     // Preserve manual/strong cleanup turns. On ordinary image turns the
     // controller may fold the base into its complete-plane waveform.
     const bool directImagePass = baseMode == HalDisplay::FAST_REFRESH && renderer.supportsDirectGrayscale();
     if ((directImagePass && renderer.displayDirectGrayscaleBase(baseMode)) ||
         renderer.displayAbsoluteGrayscaleBase(baseMode)) {
       auto renderImageOverlays = [&]() {
+        if (softwareDark) return;
         finalizeBufferComposition();
         renderStatusBar();
         drawPageFeedback(true);
@@ -8256,7 +8296,7 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
       const bool directImageBase = renderer.shouldSkipImageBlanking();
       // UC8179's base waveform transitions directly from the displayed page.
       // Keep blanking for other controllers and for a pending strong cleanup.
-      const bool blankImage = !directImageBase || cleanImageBasePending;
+      const bool blankImage = !softwareDark && (!directImageBase || cleanImageBasePending);
       if (blankImage) {
         renderer.fillRect(imgX + orientedMarginLeft, imgY + orientedMarginTop, imgW, imgH, false);
       }
@@ -8271,7 +8311,7 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
         // Restore the composed image after legacy blanking or strong cleanup.
         composePageBuffer();
       }
-      if (pendingFontDamagedToast) drawRenderModeToastBuffer(tr(STR_FONT_DAMAGED));
+      if (pendingFontDamagedToast && !softwareDark) drawRenderModeToastBuffer(tr(STR_FONT_DAMAGED));
       // The restored image frame becomes the base for the grayscale image
       // planes below. On X3, use the same grayscale-aware base waveform as
       // text-only grayscale turns; other panels keep the FAST fallback behavior.
@@ -8281,7 +8321,7 @@ bool EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int fo
         renderer.displayBuffer(HalDisplay::FAST_REFRESH);
       }
     } else {
-      if (pendingFontDamagedToast) drawRenderModeToastBuffer(tr(STR_FONT_DAMAGED));
+      if (pendingFontDamagedToast && !softwareDark) drawRenderModeToastBuffer(tr(STR_FONT_DAMAGED));
       renderer.displayBuffer(pagesUntilFullRefresh < 0 ? manualScreenRefreshMode() : HalDisplay::HALF_REFRESH);
     }
     // The image's own page is handled above and doesn't count toward the full

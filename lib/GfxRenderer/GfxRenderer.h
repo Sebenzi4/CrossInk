@@ -331,6 +331,7 @@ class GfxRenderer {
   // Dark Mode leaves their original polarity unchanged.
   void preserveImagePolarity(int x, int y, int width, int height) const;
   bool isDisplayInverted() const { return display.isInverted(); }
+  void setDisplayInvertedForExperiment(bool inverted) { display.setInverted(inverted); }
   enum class RefreshContent { Ui, Text, TwoToneText, Image };
   void setReaderRefresh(RefreshContent content) const;
   bool supportsTextGrayscale() const;

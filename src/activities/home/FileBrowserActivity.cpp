@@ -120,12 +120,12 @@ bool hasHeapForFileEntryAppend(const std::vector<std::string>& files, size_t ent
 }
 
 bool hasFileMetadata(const std::string& path) {
-  return FsHelpers::hasEpubExtension(path) || FsHelpers::hasXtcExtension(path) || FsHelpers::hasTxtExtension(path) ||
+  return FsHelpers::hasFb2Extension(path) || FsHelpers::hasEpubExtension(path) || FsHelpers::hasXtcExtension(path) || FsHelpers::hasTxtExtension(path) ||
          FsHelpers::hasMarkdownExtension(path);
 }
 
 bool isSupportedBrowserFile(std::string_view filename) {
-  return FsHelpers::hasEpubExtension(filename) || FsHelpers::hasXtcExtension(filename) ||
+  return FsHelpers::hasFb2Extension(filename) || FsHelpers::hasEpubExtension(filename) || FsHelpers::hasXtcExtension(filename) ||
          FsHelpers::hasTxtExtension(filename) || FsHelpers::hasMarkdownExtension(filename) ||
          FsHelpers::hasBmpExtension(filename) || FsHelpers::hasPngExtension(filename);
 }
@@ -1470,7 +1470,7 @@ void FileBrowserActivity::buildListScreen(UiApp::ScreenType& screen) {
     const int16_t iconX = static_cast<int16_t>(settingsRect.x + (settingsRect.width - icon.width) / 2);
     const int16_t iconY = static_cast<int16_t>(backLayout.iconRect.y + TouchHeaderBackButton::TITLE_VERTICAL_OFFSET +
                                                (backLayout.iconRect.height - icon.height) / 2);
-    screen.target().bitmap(fui::Rect{iconX, iconY, icon.width, icon.height}, icon, fui::BitmapMode::Center,
+    screen.target().bitmap(fui::Rect{iconX, iconY, static_cast<int16_t>(icon.width), static_cast<int16_t>(icon.height)}, icon, fui::BitmapMode::Center,
                            fui::Paint::solid(fui::Color::Black));
   }
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
